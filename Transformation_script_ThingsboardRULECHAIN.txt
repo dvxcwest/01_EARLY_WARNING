@@ -1,0 +1,123 @@
+var warnings = [];
+
+// --- TIME & DAY/NIGHT CONFIGURATION (TBEL SAFE) ---
+// Set 8 for WITA or 7 for WIB
+var TIMEZONE_OFFSET = 8; 
+// Set true = NO alarms/emails between 18:00 - 05:59 (Evening/Night)
+// Set false = Only mute Light (Lux <= 3000) at night, keep Soil/Temp alarms 24/7
+var MUTE_ALL_ALARMS_AT_NIGHT = false;
+
+var nowTs = (metadata.ts != null) ? parseLong(metadata.ts) : currentTimeMillis();
+var totalHours = parseInt((nowTs + (TIMEZONE_OFFSET * 3600000)) / 3600000);
+var localHour = totalHours % 24;
+if (localHour < 0) {
+    localHour = localHour + 24;
+}
+
+// Daytime is 06:00 AM to 17:59 PM (6 to 17)
+var isDaytime = (localHour >= 6 && localHour < 18);
+msg.waktu_lokal_jam = localHour;
+msg.mode_waktu = isDaytime ? "Siang" : "Malam";
+
+// --- RULE 1 & 2: TEMP (THERMOHYGROMETER FARM -> key: temperature) ---
+if (msg.temperature != null) {
+    var temp = parseFloat(msg.temperature);
+    if (temp <= 22) {
+        msg.status_suhu = "Suhu udara terlalu rendah, Pertumbuhan tanaman bayam berisiko melambat | Suhu Udara Terakhir : " + temp + "°C";
+        warnings.push(msg.status_suhu);
+    } else if (temp >= 34) {
+        msg.status_suhu = "Suhu udara terlalu tinggi, Tanaman bayam berisiko mengalami penurunan kualitas daun | Suhu Udara Terakhir : " + temp + "°C";
+        warnings.push(msg.status_suhu);
+    } else {
+        msg.status_suhu = "Suhu udara normal (" + temp + "°C)";
+    }
+}
+
+// --- RULE 3 & 4: SOIL MOISTURE (SEN-0016 / SOIL MOISTURE -> key: soil_moisture_percent) ---
+if (msg.soil_moisture_percent != null) {
+    var soil = parseFloat(msg.soil_moisture_percent);
+    if (soil <= 60) {
+        msg.status_tanah = "Kelembapan tanah terlalu rendah, Tanaman bayam berisiko mengalami layu dan daun menggulung | Kelembapan Tanah Terakhir : " + soil + "%";
+        warnings.push(msg.status_tanah);
+    } else if (soil >= 70) {
+        msg.status_tanah = "Kelembapan tanah terlalu tinggi, Kondisi ini memicu genangan yang dapat menyebabkan akar membusuk | Kelembapan Tanah Terakhir : " + soil + "%";
+        warnings.push(msg.status_tanah);
+    } else {
+        msg.status_tanah = "Kelembapan tanah normal (" + soil + "%)";
+    }
+}
+
+// --- 30m FORECAST TELEMETRY (Combined into Pesan Peringatan with latest forecast value) ---
+if (msg.soil_forecast_30m != null) {
+    var forecast = parseFloat(msg.soil_forecast_30m);
+    if (forecast <= 60) {
+        msg.status_prediksi_tanah = "[PREDIKSI 30 MENIT] Kelembapan tanah terlalu rendah, Tanaman bayam berisiko mengalami layu dan daun menggulung | Prediksi Kelembapan Tanah 30 Menit : " + forecast + "%";
+        warnings.push(msg.status_prediksi_tanah);
+    } else if (forecast >= 70) {
+        msg.status_prediksi_tanah = "[PREDIKSI 30 MENIT] Kelembapan tanah terlalu tinggi, Kondisi ini memicu genangan yang dapat menyebabkan akar membusuk | Prediksi Kelembapan Tanah 30 Menit : " + forecast + "%";
+        warnings.push(msg.status_prediksi_tanah);
+    } else {
+        msg.status_prediksi_tanah = "Prediksi kelembapan tanah 30m normal (" + forecast + "%)";
+    }
+}
+
+// --- RULE 5 & 6: AIR HUMIDITY (THERMOHYGROMETER FARM -> key: humidity) ---
+if (msg.humidity != null) {
+    var hum = parseFloat(msg.humidity);
+    if (hum <= 40) {
+        msg.status_udara = "Kelembapan udara terlalu rendah, Tanaman bayam berisiko mengalami tepi daun mengering dan mengkriting | Kelembapan Udara Terakhir : " + hum + "%";
+        warnings.push(msg.status_udara);
+    } else if (hum >= 80) {
+        msg.status_udara = "Kelembapan udara terlalu tinggi, Tanaman bayam berisiko mengalami bercak jamur patogen pada permukaan daun bayam | Kelembapan Udara Terakhir : " + hum + "%";
+        warnings.push(msg.status_udara);
+    } else {
+        msg.status_udara = "Kelembapan udara normal (" + hum + "%)";
+    }
+}
+
+// --- RULE 7 & 8: STATUS HUJAN (FC-37 / RAIN DROP -> key: rain_raw) ---
+if (msg.rain_raw != null) {
+    var rain = parseFloat(msg.rain_raw);
+    if (rain <= 2000) {
+        msg.status_hujan = "Hujan terdeteksi, Potensi peningkatan kelembapan tanah | Nilai Sensor Hujan Terakhir : " + rain;
+        warnings.push(msg.status_hujan);
+    } else if (rain > 2000) {
+        msg.status_hujan = "Tidak ada hujan terdeteksi,pantau kelembapan tanah secara berkala | Nilai Sensor Hujan Terakhir : " + rain;
+    }
+}
+
+// --- RULE 9 & 10: INTENSITAS CAHAYA (TSL2591 / LUX -> key: lux) ---
+if (msg.lux != null) {
+    var cahaya = parseFloat(msg.lux);
+    if (cahaya <= 3000) {
+        if (isDaytime) {
+            msg.status_cahaya = "Intensitas cahaya terlalu rendah, Tanaman bayam berisiko mengalami batang memanjang tidak normal dan daun tampak pucat | Intensitas Cahaya Terakhir : " + cahaya + " lux";
+            warnings.push(msg.status_cahaya);
+        } else {
+            msg.status_cahaya = "Malam hari - Intensitas cahaya rendah normal (" + cahaya + " lux)";
+        }
+    } else if (cahaya >= 67000) {
+        msg.status_cahaya = "Intensitas cahaya terlalu tinggi! Kondisi ini melebihi titik saturasi cahaya tanaman bayam dan dapat menyebabkan daun terbakar dengan bercak putih kecoklatan | Intensitas Cahaya Terakhir : " + cahaya + " lux";
+        warnings.push(msg.status_cahaya);
+    } else {
+        msg.status_cahaya = "Intensitas cahaya normal (" + cahaya + " lux)";
+    }
+}
+
+// --- CREATE ALARM FLAG & COMBINED SUMMARY (WITH NIGHTTIME PROTECTION) ---
+if (warnings.length > 0) {
+    if (!isDaytime && MUTE_ALL_ALARMS_AT_NIGHT) {
+        msg.is_alarm = false;
+        msg.alarm_summary = "[Mode Malam - Notifikasi Nonaktif] " + warnings.join(" | ");
+    } else {
+        msg.is_alarm = true;
+        msg.alarm_summary = warnings.join(" | ");
+    }
+} else {
+    msg.is_alarm = false;
+    msg.alarm_summary = "Semua sensor normal";
+}
+
+metadata.alarm_summary = msg.alarm_summary;
+
+return {msg: msg, metadata: metadata, msgType: msgType};
